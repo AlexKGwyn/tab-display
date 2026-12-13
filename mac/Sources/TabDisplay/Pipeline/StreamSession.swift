@@ -4,6 +4,7 @@ import CoreVideo
 
 struct SessionConfig {
     var mode: DisplayMode
+    var streamScale: StreamScale
     var refresh: Int          // 120 or 60
     var bitrate: Int          // bits per second
     var codec: CodecChoice
@@ -116,7 +117,9 @@ final class StreamSession {
         }
         display = vd
         displayID = vd.displayID
-        try installEncoder(for: p.panel)
+        let scale = config.streamScale
+        let size = scale.size(for: p.panel)
+        try installEncoder(for: size)
 
         let id = vd.displayID
         injector.displayBounds = { CGDisplayBounds(id) }
@@ -125,8 +128,12 @@ final class StreamSession {
         capture.onFrame = { [weak self] in self?.captured($0) }
         capture.onIdle = { [weak self] in self?.idle() }
         capture.onStop = { [weak self] err in DispatchQueue.main.async { self?.stop(reason: "capture stopped: \(err.localizedDescription)", sendBye: true) } }
-        try await capture.start(displayID: vd.displayID, width: p.panel.w, height: p.panel.h, fps: config.refresh)
+        try await capture.start(displayID: vd.displayID, width: size.w, height: size.h, fps: config.refresh,
+                                preservesAspectRatio: scale.preservesAspectRatio)
+        guard !ended else { capture.stop(); return }
         startPings()
+        streamReady = true
+        applyStreamChanges()
     }
 
     /// 60 Hz tablets: H.264 with VideoToolbox's low-latency rate control (Galaxy Tab S6 Lite: ~7.8 ms
@@ -165,34 +172,63 @@ final class StreamSession {
     }
 
     private var pendingResize: (w: Int, h: Int, mm: (w: Int, h: Int))?
+    private var pendingScale: StreamScale?
     private var resizing = false
+    private var streamReady = false
 
-    /// The tablet's video area changed (rotation, split screen, free-form resize): reshape the
-    /// virtual display in place and restart capture/encode at the new size.
     @MainActor
-    private func resize(width: Int, height: Int, mm: (w: Int, h: Int)) async {
+    func updateStreamScale(_ scale: StreamScale) {
+        pendingScale = scale
+        applyStreamChanges()
+    }
+
+    @MainActor
+    private func resize(width: Int, height: Int, mm: (w: Int, h: Int)) {
         guard width >= 200, height >= 200 else { return }
-        if resizing { pendingResize = (width, height, mm); return }
-        let panel = (w: width & ~1, h: height & ~1)
-        guard !ended, let display, panel != peer.panel else { return }
+        pendingResize = (width & ~1, height & ~1, mm)
+        applyStreamChanges()
+    }
+
+    /// Apply resolution changes and tablet resizes in order. Scale changes alone keep
+    /// the virtual display geometry and only restart capture and encoding.
+    @MainActor
+    private func applyStreamChanges() {
+        guard streamReady, !ended, !resizing, let display else { return }
+        let previousPanel = peer.panel
+        let panel = pendingResize.map { (w: $0.w, h: $0.h) } ?? previousPanel
+        let mm = pendingResize?.mm ?? peer.sizeMm
+        let scale = pendingScale ?? config.streamScale
+        pendingResize = nil
+        pendingScale = nil
+        let panelChanged = panel != previousPanel
+        guard panelChanged || scale != config.streamScale else { return }
+
         resizing = true
-        defer {
-            resizing = false
-            if let next = pendingResize {
-                pendingResize = nil
-                Task { @MainActor in await self.resize(width: next.w, height: next.h, mm: next.mm) }
+        Task { @MainActor in
+            defer {
+                resizing = false
+                applyStreamChanges()
             }
-        }
-        Log.info("tablet video area changed to \(panel.w)×\(panel.h)")
-        peerLock.withLock { _peer.panel = panel; _peer.sizeMm = mm }
-        capture.stop()
-        do {
-            try installEncoder(for: panel)
-            display.reshape(panel: panel, mode: config.mode, refresh: displayRate)
-            sendConfig()
-            try await capture.start(displayID: display.displayID, width: panel.w, height: panel.h, fps: config.refresh)
-        } catch {
-            stop(reason: "resize failed: \(error.localizedDescription)")
+            guard !ended else { return }
+            let size = scale.size(for: panel)
+            capture.stop()
+            do {
+                try installEncoder(for: size)
+                peerLock.withLock {
+                    _peer.panel = panel
+                    _peer.sizeMm = mm
+                    config.streamScale = scale
+                }
+                if panelChanged {
+                    display.reshape(panel: panel, mode: config.mode, refresh: displayRate)
+                }
+                sendConfig()
+                try await capture.start(displayID: display.displayID, width: size.w, height: size.h,
+                                        fps: config.refresh, preservesAspectRatio: scale.preservesAspectRatio)
+                if ended { capture.stop() }
+            } catch {
+                stop(reason: "stream resize failed: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -270,8 +306,8 @@ final class StreamSession {
 
     private func sendConfig() {
         var w = Writer()
-        let p = peer
-        w.u32(UInt32(config.codec.rawValue)); w.u32(UInt32(p.panel.w)); w.u32(UInt32(p.panel.h))
+        let size = peerLock.withLock { config.streamScale.size(for: _peer.panel) }
+        w.u32(UInt32(config.codec.rawValue)); w.u32(UInt32(size.w)); w.u32(UInt32(size.h))
         w.u32(UInt32(config.refresh)); w.u32(Capture.fullRange ? 1 : 0); w.u32(UInt32(truncatingIfNeeded: ObjectIdentifier(self).hashValue))
         transport.send(control(MsgType.config, w.data))
     }
@@ -350,7 +386,7 @@ final class StreamSession {
         case MsgType.displaySize:
             var r = Reader(m.payload)
             let w = Int(r.u32()), h = Int(r.u32()), mm = (w: Int(r.u32()), h: Int(r.u32()))
-            DispatchQueue.main.async { Task { @MainActor in await self.resize(width: w, height: h, mm: mm) } }
+            DispatchQueue.main.async { self.resize(width: w, height: h, mm: mm) }
         case MsgType.bye:
             DispatchQueue.main.async { self.stop(reason: "tablet said goodbye", sendBye: false) }
         default:
@@ -418,9 +454,12 @@ final class StreamSession {
     }
 
     private func encoded(_ f: EncodedFrame, generation: Int) {
-        if lock.withLock({ generation != encoderGeneration }) { return }
+        // Finish queueing the frame before a replacement encoder can send its CONFIG.
+        lock.lock()
+        guard generation == encoderGeneration else { lock.unlock(); return }
         if !f.annexB.isEmpty {
-            lock.lock(); let seq = videoSeq; videoSeq &+= 1; lock.unlock()
+            let seq = videoSeq
+            videoSeq &+= 1
             var flags: UInt8 = 0
             if f.keyframe { flags |= VideoFlag.keyframe }
             if f.refinement { flags |= VideoFlag.refinement }
@@ -431,9 +470,8 @@ final class StreamSession {
             stats.sent(seq: seq, frame: f, bytes: msg.count)
             transport.send(msg, isVideo: true)
         } else {
-            lock.lock(); forceKeyframe = true; lock.unlock()
+            forceKeyframe = true
         }
-        lock.lock()
         inFlight -= 1
         lock.unlock()
         pump()
