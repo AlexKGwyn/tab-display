@@ -42,6 +42,16 @@ struct MenuView: View {
                     Text(model.modeLabel(m)).tag(m)
                 }
             }
+            Picker("Stream resolution", selection: $model.streamScale) {
+                ForEach(StreamScale.allCases, id: \.self) { scale in
+                    if isConnected, let panel = model.session?.peer.panel {
+                        let size = scale.size(for: panel)
+                        Text("\(scale.rawValue) (\(size.w) × \(size.h))").tag(scale)
+                    } else {
+                        Text(scale.rawValue).tag(scale)
+                    }
+                }
+            }
             Picker("Quality", selection: $model.bitrate) {
                 ForEach(BitratePreset.allCases) { Text("\($0.rawValue) (\($0.bps / 1_000_000) Mbps)").tag($0) }
             }

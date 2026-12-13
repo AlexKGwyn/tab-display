@@ -10,7 +10,7 @@ struct CapturedFrame {
 }
 
 /// ScreenCaptureKit stream of the virtual display, delivering IOSurface-backed NV12 at the
-/// tablet's native resolution (the GPU scales "more space" modes down; the tablet never scales).
+/// selected stream size, with scaling performed by the GPU.
 final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     var onFrame: ((CapturedFrame) -> Void)?
     var onIdle: (() -> Void)?
@@ -21,7 +21,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Full-range NV12 unless TD_VIDEORANGE=1 (fallback if the tablet mishandles the range flag).
     static let fullRange = ProcessInfo.processInfo.environment["TD_VIDEORANGE"] != "1"
 
-    func start(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int) async throws {
+    func start(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, preservesAspectRatio: Bool) async throws {
         self.width = width
         self.height = height
         var scDisplay: SCDisplay?
@@ -36,6 +36,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         let cfg = SCStreamConfiguration()
         cfg.width = width
         cfg.height = height
+        cfg.preservesAspectRatio = preservesAspectRatio
         cfg.pixelFormat = Capture.fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         cfg.colorSpaceName = CGColorSpace.sRGB
         cfg.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2

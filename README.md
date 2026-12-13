@@ -65,6 +65,10 @@ HEVC or H.264 decoder; a USB‑C cable that carries data.
 4. Plug the tablet in, then click **Connect** next to it in the menu. On the tablet, tick "Always open Tab
    Display" and tap OK. From then on it connects automatically whenever you plug it in.
 
+Use **Stream resolution** in the Mac menu to reduce the video size while keeping the desktop
+layout. If the tablet stays black at **Native**, try a lower setting. **90% height** keeps the full
+width and reduces only the height before scaling the image to fill the tablet.
+
 On the tablet, a three-finger tap toggles a latency HUD. The Mac menu's **Advanced** section has the
 refresh rate, idle text sharpening and a live latency chart with CSV export.
 
