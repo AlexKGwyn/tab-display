@@ -30,6 +30,7 @@ struct Peer {
 
 final class StreamSession {
     let transport: Transport
+    let codecPreference: CodecPreference
     private(set) var config: SessionConfig
     let stats = Stats()
     let injector = InputInjector()
@@ -66,9 +67,10 @@ final class StreamSession {
     private var ctrlSeq: UInt32 = 0
     private var displayID: CGDirectDisplayID = 0
 
-    init(transport: Transport, config: SessionConfig) {
+    init(transport: Transport, config: SessionConfig, codecPreference: CodecPreference) {
         self.transport = transport
         self.config = config
+        self.codecPreference = codecPreference
     }
 
     var displayBounds: CGRect { displayID == 0 ? .zero : CGDisplayBounds(displayID) }
@@ -127,19 +129,6 @@ final class StreamSession {
         capture.onStop = { [weak self] err in DispatchQueue.main.async { self?.stop(reason: "capture stopped: \(err.localizedDescription)", sendBye: true) } }
         try await capture.start(displayID: vd.displayID, width: p.panel.w, height: p.panel.h, fps: config.refresh)
         startPings()
-    }
-
-    /// 60 Hz tablets: H.264 with VideoToolbox's low-latency rate control (Galaxy Tab S6 Lite: ~7.8 ms
-    /// encode at a steady 60 fps, vs ~10 ms and ~50 fps for HEVC, whose low-latency mode stalls).
-    /// Faster panels: HEVC with standard rate control (Galaxy Tab S9 at 120 Hz: ~100 fps, while
-    /// H.264 low-latency takes ~13 ms per 2560×1600 frame). `TD_CODEC=hevc|h264` overrides.
-    static func pickCodec(_ mask: UInt32, refresh: Double) -> CodecChoice {
-        let h264 = mask & UInt32(CodecMask.h264) != 0, hevc = mask & UInt32(CodecMask.hevc) != 0
-        switch ProcessInfo.processInfo.environment["TD_CODEC"] {
-        case "hevc": return hevc ? .hevc : .h264
-        case "h264": return h264 ? .h264 : .hevc
-        default: return (h264 && refresh < 61) || !hevc ? .h264 : .hevc
-        }
     }
 
     /// Replaces the encoder (start-up or resize). Output from a replaced encoder is ignored.
@@ -329,7 +318,7 @@ final class StreamSession {
                 let scale = min(1, 4096 / Double(max(w, h)))
                 let pw = Int(Double(w) * scale) & ~1, ph = Int(Double(h) * scale) & ~1
                 peerLock.withLock { _peer = Peer(name: name.isEmpty ? "Tablet" : name, panel: (pw, ph), sizeMm: mm, refresh: Double(hz), codecMask: UInt8(truncatingIfNeeded: codecs), appVersion: appVersion) }
-                config.codec = StreamSession.pickCodec(codecs, refresh: Double(hz))
+                config.codec = codecPreference.resolve(mask: codecs, refresh: Double(hz))
             }
             onPeer?(name)
             // Answer a HELLO that isn't itself a reply (e.g. the tablet app restarted mid-session),
