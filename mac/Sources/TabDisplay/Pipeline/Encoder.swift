@@ -4,6 +4,7 @@ import CoreMedia
 
 enum CodecChoice: UInt8 {
     case hevc = 0, h264 = 1
+    var label: String { self == .hevc ? "HEVC" : "H.264" }
     var cm: CMVideoCodecType { self == .hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264 }
 }
 

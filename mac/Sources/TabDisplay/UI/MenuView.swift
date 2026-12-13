@@ -54,6 +54,18 @@ struct MenuView: View {
                         Text("Up to 120 Hz").tag(120)
                         Text("60 Hz").tag(60)
                     }
+                    Picker("Codec", selection: $model.codecPreference) {
+                        ForEach(CodecPreference.allCases, id: \.self) { choice in
+                            Text(choice.rawValue).tag(choice)
+                        }
+                    }
+                    if let session = model.session, session.codecPreference != model.codecPreference {
+                        Text("Reconnect to apply the codec change.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if isConnected, let session = model.session {
+                        Text("Streaming with \(session.config.codec.label)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Toggle("Sharpen text when idle", isOn: $model.idleRefinement)
                     Picker("Link", selection: $model.transportChoice) {
                         ForEach(TransportChoice.allCases) { Text($0.rawValue).tag($0) }
