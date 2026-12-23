@@ -41,6 +41,7 @@ final class AppModel: ObservableObject {
     @AppStorage("displayMode") var mode: DisplayMode = .sharpest { didSet { applyDisplaySettings() } }
     @AppStorage("refresh") var refresh: Int = 120 { didSet { applyDisplaySettings() } }
     @AppStorage("bitrate") var bitrate: BitratePreset = .balanced { didSet { session?.updateBitrate(bitrate.bps) } }
+    @AppStorage("codecPreference") var codecPreference: CodecPreference = .auto
     @AppStorage("transport") var transportChoice: TransportChoice = .usb
     @AppStorage("autoConnect") var autoConnect = true
     @AppStorage("idleRefinement") var idleRefinement = true
@@ -295,7 +296,7 @@ final class AppModel: ObservableObject {
     private func startSession(_ t: Transport, serial: String?) async {
         let cfg = SessionConfig(mode: mode, refresh: refresh, bitrate: bitrate.bps, codec: .hevc,
                                 frameCapBytes: t is AOATransport ? 160_000 : 250_000, idleRefinement: idleRefinement)
-        let s = StreamSession(transport: t, config: cfg)
+        let s = StreamSession(transport: t, config: cfg, codecPreference: codecPreference)
         s.onPeer = { name in
             DispatchQueue.main.async {
                 self.status = .connected("\(name) via \(t.name.uppercased())")

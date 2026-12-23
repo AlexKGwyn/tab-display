@@ -66,7 +66,11 @@ HEVC or H.264 decoder; a USB‑C cable that carries data.
    Display" and tap OK. From then on it connects automatically whenever you plug it in.
 
 On the tablet, a three-finger tap toggles a latency HUD. The Mac menu's **Advanced** section has the
-refresh rate, idle text sharpening and a live latency chart with CSV export.
+refresh rate, video codec, idle text sharpening, and a live latency chart with CSV export.
+
+**Auto** chooses a codec based on the tablet’s refresh rate and decoder support. If the tablet
+stays black, select **H.264** or **HEVC** under **Advanced → Codec** and reconnect. If the tablet
+only supports the other codec, Tab Display uses that codec.
 
 macOS shows its purple screen-recording indicator while the tablet is connected, because Tab Display
 captures its virtual display with ScreenCaptureKit.
