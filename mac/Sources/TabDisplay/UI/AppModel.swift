@@ -39,6 +39,9 @@ final class AppModel: ObservableObject {
     var adbOperations = 0
 
     @AppStorage("displayMode") var mode: DisplayMode = .sharpest { didSet { applyDisplaySettings() } }
+    @AppStorage("streamScale") var streamScale: StreamScale = .native {
+        didSet { session?.updateStreamScale(streamScale) }
+    }
     @AppStorage("refresh") var refresh: Int = 120 { didSet { applyDisplaySettings() } }
     @AppStorage("bitrate") var bitrate: BitratePreset = .balanced { didSet { session?.updateBitrate(bitrate.bps) } }
     @AppStorage("codecPreference") var codecPreference: CodecPreference = .auto
@@ -294,7 +297,7 @@ final class AppModel: ObservableObject {
     }
 
     private func startSession(_ t: Transport, serial: String?) async {
-        let cfg = SessionConfig(mode: mode, refresh: refresh, bitrate: bitrate.bps, codec: .hevc,
+        let cfg = SessionConfig(mode: mode, streamScale: streamScale, refresh: refresh, bitrate: bitrate.bps, codec: .hevc,
                                 frameCapBytes: t is AOATransport ? 160_000 : 250_000, idleRefinement: idleRefinement)
         let s = StreamSession(transport: t, config: cfg, codecPreference: codecPreference)
         s.onPeer = { name in
